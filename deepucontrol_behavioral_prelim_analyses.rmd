@@ -34,11 +34,12 @@ csv_path <- list.files(path = file_path, pattern = ".*DeepuControl.*\\.csv$", re
 dc_control_allsubs <- c()
 
 for(i in 1:length(csv_path)){
-   if(i %in% c(36, 47, 83, 99)){ #remove participant 84, ran as 83; remove 7, 37, and 47 because those IDs aren't in the CS df
+   if(i %in% c(36, 47, 83, 99, 117:147)){ #remove participant 84, ran as 83; remove 7, 37, and 47 because those IDs aren't in the CS df. Remove 117-147 because images were squished on the screen 
      next
      }
   
   data <- read.csv(csv_path[i])
+  participant <- data$participant[1]
 
   data <- data %>%
     select(participant, left_event_frame, right_event_frame, video_name,
@@ -51,11 +52,18 @@ for(i in 1:length(csv_path)){
   dc_control_allsubs <- rbind(dc_control_allsubs, data)
 }
 
+#remove "_trim" from the fmri names 
+dc_control_allsubs$video_name <- substr(dc_control_allsubs$video_name, start = 1, stop = 11)
+
 ```
 
 ```{r}
 #import click and switch data 
-cs_og_allsubs <- import("~/workspace/click-and-switch/c+s_beh_tempmem.csv")
+cs_beh_allsubs <- import("~/workspace/click-and-switch/c+s_beh_tempmem.csv")
+cs_beh_allsubs$beh_fmri <- c("beh")
+cs_fmri_allsubs <- import("~/workspace/click-and-switch/c+s_fmri_tempmem.csv")
+cs_fmri_allsubs$beh_fmri <- c("fmri")
+cs_og_allsubs <- bind_rows(cs_beh_allsubs, cs_fmri_allsubs)
 
 #filter c+s data by subj IDs in the control 
 cs_og_allsubs <- cs_og_allsubs %>%
@@ -70,7 +78,7 @@ cs_og_allsubs$participant <- cs_og_allsubs$Subject_ID
 
 ```{r}
 #combine og and control together, and add a column that has "control" vs. "OG" 
-cs_og_allsubs <- cs_og_allsubs[-c(1,3,5)]
+cs_og_allsubs <- cs_og_allsubs[-c(1)]
 
 cs_og_allsubs$TemMem_resp.rt <- as.numeric(cs_og_allsubs$TemMem_resp.rt)
 
@@ -85,6 +93,7 @@ dc_join$version <- "control"
 
 #now join the control and the OG 
 dc_join$participant <- as.character(dc_join$participant)
+dc_join$TimePer_resp.rt <- as.numeric(dc_join$TimePer_resp.rt)
 full_combined <- full_join(dc_join, cs_og_allsubs)
 
 ```
@@ -113,12 +122,20 @@ tempmem_descriptives <- aggregate(full_combined, TemMem_resp.corr ~  App_1_BothL
 tempmem_lme <- glmer(data = full_combined, TemMem_resp.corr ~ App_1_BothLecture_2_BothInsta_3_diff 
                     * SwitchEvent_0_no_1_yes + version + (1 | participant), family = binomial)
 summary(tempmem_lme)
+#chisq
 Anova(tempmem_lme)
+#F value
 anova(tempmem_lme)
 
 #estimated marginal means 
-emmeans <- emmeans(tempmem_lme, ~App_1_BothLecture_2_BothInsta_3_diff * SwitchEvent_0_no_1_yes | version)
-emm <- emmeans(tempmem_lme, ~App_1_BothLecture_2_BothInsta_3_diff * SwitchEvent_0_no_1_yes | version, type = "response")
+emmeans <- emmeans(tempmem_lme, ~App_1_BothLecture_2_BothInsta_3_diff * SwitchEvent_0_no_1_yes + version)
+emm <- emmeans(tempmem_lme, ~App_1_BothLecture_2_BothInsta_3_diff * SwitchEvent_0_no_1_yes + version, type = "response")
+
+#effects of app by switch 
+pairs(emmeans, by = "SwitchEvent_0_no_1_yes")
+
+#effects of switch by app
+pairs(emmeans, by = "App_1_BothLecture_2_BothInsta_3_diff")
 
 #pivot wider, in case want to check in Jamovi 
 tempmem <- tempmem_descriptives %>%
@@ -136,7 +153,7 @@ summary(subj_glmer)
 Anova(subj_glmer, test = "Chisq")
 
 #estimated marginal means 
-emmeans_subj <- emmeans(subj_glmer, ~App_1_BothLecture_2_BothInsta_3_diff * SwitchEvent_0_no_1_yes, type = "response")
+emmeans_subj <- emmeans(subj_glmer, ~App_1_BothLecture_2_BothInsta_3_diff * SwitchEvent_0_no_1_yes + version, type = "response")
 
 #effects of app by switch 
 pairs(emmeans_subj, by = "SwitchEvent_0_no_1_yes")
@@ -188,6 +205,23 @@ ggplot(subj_prop, aes(x = as.factor(c(App_1_BothLecture_2_BothInsta_3_diff)), y 
   theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
         panel.background = element_blank(), axis.line = element_line(color = "black"))
 
+ggplot(subj_prop, aes(x = as.factor(version), y = frequency, fill = as.factor(TimePer_resp.keys))) +
+  geom_bar(stat = "identity", position = "stack") +
+  facet_grid(App_1_BothLecture_2_BothInsta_3_diff ~ SwitchEvent_0_no_1_yes ~ version, labeller = labeller(App_1_BothLecture_2_BothInsta_3_diff = c(
+    "1" = "Lecture-Lecture",
+    "2" = "Tiktok-Tiktok",
+    "3" = "Different"), 
+    SwitchEvent_0_no_1_yes = c(
+      "0" = "Same Event",
+      "1" = "Different Events"
+    ))) +
+  scale_fill_manual(values = c("lightpink", "deeppink","lightgreen", "darkgreen"), name = "Estimate Type", labels = c("Very short", "Short", "Long", "Very Long")) +
+  ylab("Percentage") +
+  xlab("Version") +
+  scale_x_discrete(labels = NULL) +
+  theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
+        panel.background = element_blank(), axis.line = element_line(color = "black"))
+
 #bar plots
 #x axis: same/diff event, y axis is proportion response, fill is the switch type 
 barplot_subj <- aggregate(TimePer_resp.keys ~ App_1_BothLecture_2_BothInsta_3_diff + SwitchEvent_0_no_1_yes + version + participant, data = full_combined, mean)
@@ -203,6 +237,33 @@ ggplot(barplot_subj, aes(x = as.factor(SwitchEvent_0_no_1_yes), y = prop, fill =
     theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
         panel.background = element_blank(), axis.line = element_line(color = "black"))
 
+
+ggplot(subj_prop, aes(x = interaction(TimePer_resp.keys, SwitchEvent_0_no_1_yes), y = frequency, fill = as.factor(App_1_BothLecture_2_BothInsta_3_diff), pattern = as.factor(version))) +
+  geom_bar_pattern(stat = "summary", width = .8, position = "dodge", pattern_color = "black", pattern_fill = "black", pattern_spacing = .02) +
+  scale_pattern_manual(values = c('stripe', 'none', 'stripe')) +
+  stat_summary(fun.data = mean_cl_normal, geom = "errorbar", position = position_dodge(0.6), width = 0.2) +
+  scale_fill_manual(values = c("lightpink", "darkgreen", "lightblue"), name = "Switch Type", labels = c("lecture-lecture", "tiktok-tiktok", "lecture-tiktok")) +
+  xlab("Switch Condition") +
+  scale_x_discrete(
+    breaks = c("1.0", "2.0", "3.0", "4.0", "1.1", "2.1", "3.1", "4.1"), 
+    labels = c("Very Close Within", "Close Within", "Far Within", "Very Far Within", "Very Close Across", "Close Across", "Far Across", "Very Far Across")) +
+  ylab("Frequency of Subjective Distance Ratings") +
+    theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
+        panel.background = element_blank(), axis.line = element_line(color = "black"), axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
+
+
+ggplot(subj_prop, aes(x = interaction(version, App_1_BothLecture_2_BothInsta_3_diff, SwitchEvent_0_no_1_yes), y = frequency, fill = interaction(TimePer_resp.keys, version))) +
+  geom_bar(stat = "summary", width = .8, position = "fill") +
+  scale_pattern_manual(values = c('stripe', 'none', 'stripe')) +
+  stat_summary(fun.data = mean_cl_normal, geom = "errorbar", position = position_dodge(0.6), width = 0.2) +
+  scale_fill_manual(values = c("lightpink", "deeppink", "lightgreen", "darkgreen", "mediumorchid", "darkorchid", "lightblue", "blue"), name = "Switch Type", labels = c("Very Short", "Short", "Long", "Very Long", "Very Short", "Short", "Long", "Very Long")) +
+  xlab("Switch Condition") +
+  scale_x_discrete(
+    breaks = c("control.1.0", "OG.1.0", "control.2.0", "OG.2.0", "control.1.1", "OG.1.1", "control.2.1", "OG.2.1", "control.3.1", "OG.3.1"), 
+    labels = c("Control, Lecture-Lecture, Within", "OG, Lecture-Lecture, Within", "Control, TikTok-TikTok, Within", "OG, TikTok-TikTok, Within", "Control, Lecture-Lecture, Across", "OG, Lecture-Lecture, Across", "Control, TikTok-TikTok, Across", "OG, TikTok-TikTok, Across", "Control, Different, Across", "OG, Different, Across")) +
+  ylab("Frequency of Subjective Distance Ratings") +
+    theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
+        panel.background = element_blank(), axis.line = element_line(color = "black"), axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
 
 ```
 
